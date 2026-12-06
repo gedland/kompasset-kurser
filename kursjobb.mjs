@@ -158,6 +158,89 @@ var init_krypto_yahoo = __esm({
   }
 });
 
+// src/lib/kurs/fridager.ts
+function paske(a) {
+  const b = a % 19, c = Math.floor(a / 100), d = a % 100, e = Math.floor(c / 4), f = c % 4, g = Math.floor((c + 8) / 25), h = Math.floor((c - g + 1) / 3), i = (19 * b + c - e - h + 15) % 30, k2 = Math.floor(d / 4), l = d % 4, m = (32 + 2 * f + 2 * k2 - i - l) % 7, n = Math.floor((b + 11 * i + 22 * m) / 451), mnd2 = Math.floor((i + m - 7 * n + 114) / 31), dag2 = (i + m - 7 * n + 114) % 31 + 1;
+  return iso(a, mnd2, dag2);
+}
+function nte(a, m, ukedagNr, n) {
+  if (n > 0) {
+    const forste = iso(a, m, 1);
+    return leggTil(forste, (ukedagNr - ukedag(forste) + 7) % 7 + (n - 1) * 7);
+  }
+  const siste = fraUtc(Date.UTC(a, m, 0));
+  return leggTil(siste, -((ukedag(siste) - ukedagNr + 7) % 7));
+}
+function lagret(navn, a, lag) {
+  const nokkel = navn + a;
+  let m = minne.get(nokkel);
+  if (!m) minne.set(nokkel, m = lag(a));
+  return m;
+}
+function usaAar(a) {
+  const ut = /* @__PURE__ */ new Map();
+  const stengt = (d) => ut.set(d, "stengt");
+  const kort = (d) => {
+    if (ukedag(d) % 6 !== 0 && !ut.has(d)) ut.set(d, [13, 0]);
+  };
+  const nyttar = iso(a, 1, 1);
+  if (ukedag(nyttar) !== 6) stengt(flytt(nyttar));
+  stengt(nte(a, 1, 1, 3));
+  stengt(nte(a, 2, 1, 3));
+  stengt(leggTil(paske(a), -2));
+  stengt(nte(a, 5, 1, -1));
+  if (a >= 2022) stengt(flytt(iso(a, 6, 19)));
+  stengt(flytt(iso(a, 7, 4)));
+  stengt(nte(a, 9, 1, 1));
+  const thanksgiving = nte(a, 11, 4, 4);
+  stengt(thanksgiving);
+  stengt(flytt(iso(a, 12, 25)));
+  kort(iso(a, 7, 3));
+  kort(leggTil(thanksgiving, 1));
+  kort(iso(a, 12, 24));
+  return ut;
+}
+function nordenAar(land, a) {
+  const ut = /* @__PURE__ */ new Map();
+  const p = paske(a);
+  const stengt = (...d) => d.forEach((x) => ut.set(x, "stengt"));
+  stengt(iso(a, 1, 1), leggTil(p, -2), leggTil(p, 1), leggTil(p, 39));
+  stengt(iso(a, 12, 24), iso(a, 12, 25), iso(a, 12, 26), iso(a, 12, 31));
+  const midtsommer = leggTil(iso(a, 6, 19), (5 - ukedag(iso(a, 6, 19)) + 7) % 7);
+  if (land === "ST") stengt(iso(a, 1, 6), iso(a, 5, 1), iso(a, 6, 6), midtsommer);
+  if (land === "HE") stengt(iso(a, 1, 6), iso(a, 5, 1), midtsommer, iso(a, 12, 6));
+  if (land === "CO") {
+    stengt(leggTil(p, -3), leggTil(p, 40), leggTil(p, 50), iso(a, 6, 5));
+    if (a < 2024) stengt(leggTil(p, 26));
+  }
+  return ut;
+}
+var iso, utc, fraUtc, ukedag, leggTil, flytt, minne, usa, norden;
+var init_fridager = __esm({
+  "src/lib/kurs/fridager.ts"() {
+    "use strict";
+    iso = (a, m, d) => `${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    utc = (dato) => {
+      const [a, m, d] = dato.split("-").map(Number);
+      return Date.UTC(a, m - 1, d);
+    };
+    fraUtc = (t) => new Date(t).toISOString().slice(0, 10);
+    ukedag = (dato) => new Date(utc(dato)).getUTCDay();
+    leggTil = (dato, dager) => fraUtc(utc(dato) + dager * 864e5);
+    flytt = (dato) => {
+      const u = ukedag(dato);
+      return u === 6 ? leggTil(dato, -1) : u === 0 ? leggTil(dato, 1) : dato;
+    };
+    minne = /* @__PURE__ */ new Map();
+    usa = (dato) => lagret("usa", Number(dato.slice(0, 4)), usaAar).get(dato);
+    norden = {
+      ST: (dato) => lagret("ST", Number(dato.slice(0, 4)), (a) => nordenAar("ST", a)).get(dato),
+      CO: (dato) => lagret("CO", Number(dato.slice(0, 4)), (a) => nordenAar("CO", a)).get(dato),
+      HE: (dato) => lagret("HE", Number(dato.slice(0, 4)), (a) => nordenAar("HE", a)).get(dato)
+    };
+  }
+});
+
 // src/lib/kurs/reserve-kilder.ts
 function lagHentTekst(logg, ms = 3e4) {
   return (merke) => async (url) => {
@@ -201,25 +284,32 @@ function lokalt(nu, sone) {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short"
+    minute: "2-digit"
   }).formatToParts(new Date(nu));
   const f = (t) => del.find((x) => x.type === t)?.value ?? "";
   return {
     dato: `${f("year")}-${f("month")}-${f("day")}`,
-    min: Number(f("hour")) * 60 + Number(f("minute")),
-    helg: f("weekday") === "Sat" || f("weekday") === "Sun"
+    min: Number(f("hour")) * 60 + Number(f("minute"))
   };
 }
-function sesjonstid(nu, sone, apner, stenger, forsinkelseMin = 15) {
+function sesjonstid(nu, sone, apner, stenger, forsinkelseMin = 15, kalender) {
+  const stengetid = (dato2) => {
+    if (ukedag(dato2) % 6 === 0) return null;
+    const d = kalender?.(dato2);
+    return d === "stengt" ? null : d ?? stenger;
+  };
   const l = lokalt(nu, sone);
-  const a = apner[0] * 60 + apner[1], s = stenger[0] * 60 + stenger[1];
-  if (!l.helg && l.min >= a && l.min < s + forsinkelseMin)
+  const a = apner[0] * 60 + apner[1];
+  const idag = stengetid(l.dato);
+  if (idag && l.min >= a && l.min < idag[0] * 60 + idag[1] + forsinkelseMin)
     return Math.floor(nu / 1e3) - forsinkelseMin * 60;
-  let t = nu;
-  if (l.helg || l.min < a) t -= 864e5;
-  for (let i = 0; i < 4 && lokalt(t, sone).helg; i++) t -= 864e5;
-  return sonetid(lokalt(t, sone).dato, stenger[0], stenger[1], sone);
+  let dato = idag && l.min >= a ? l.dato : leggTil(l.dato, -1);
+  for (let i = 0; i < 14; i++) {
+    const s = stengetid(dato);
+    if (s) return sonetid(dato, s[0], s[1], sone);
+    dato = leggTil(dato, -1);
+  }
+  return sonetid(dato, stenger[0], stenger[1], sone);
 }
 function lesNorgesBank(tekst) {
   const ut = /* @__PURE__ */ new Map();
@@ -333,8 +423,8 @@ function lesNasdaqListe(tekst, nu) {
 }
 function lesNorden(tekst, ending, nu) {
   const ut = /* @__PURE__ */ new Map();
-  const sone = NORDEN[ending]?.sone ?? "Europe/Stockholm";
-  const tid = sesjonstid(nu, sone, [9, 0], [17, 30]);
+  const n = NORDEN[ending] ?? NORDEN["ST"];
+  const tid = sesjonstid(nu, n.sone, [9, 0], [17, 30], 15, n.kalender);
   const rader = JSON.parse(tekst)?.data?.instrumentListing?.rows ?? [];
   for (const r of rader) {
     const pris = tall(r.lastSalePrice);
@@ -362,6 +452,8 @@ var UA, tall, prosent, NORGES_BANK, EURONEXT_CSV, EURONEXT_AKSJER, EURONEXT_INDE
 var init_reserve_kilder = __esm({
   "src/lib/kurs/reserve-kilder.ts"() {
     "use strict";
+    init_fridager();
+    init_fridager();
     UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
     tall = (s) => {
       if (typeof s === "number") return Number.isFinite(s) ? s : null;
@@ -392,11 +484,11 @@ var init_reserve_kilder = __esm({
     NASDAQ_AKSJER = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&download=true";
     NASDAQ_ETF = "https://api.nasdaq.com/api/screener/etf?tableonly=true&download=true";
     NASDAQ_LISTE = "https://api.nasdaq.com/api/quote/watchlist?symbol=comp%7cindex&symbol=spy%7cetf&symbol=dia%7cetf&symbol=acwi%7cetf";
-    usaTid = (nu) => sesjonstid(nu, "America/New_York", [9, 30], [16, 0]);
+    usaTid = (nu) => sesjonstid(nu, "America/New_York", [9, 30], [16, 0], 15, usa);
     NORDEN = {
-      ST: { marked: "STO", sone: "Europe/Stockholm" },
-      CO: { marked: "CPH", sone: "Europe/Copenhagen" },
-      HE: { marked: "HEL", sone: "Europe/Helsinki" }
+      ST: { marked: "STO", sone: "Europe/Stockholm", kalender: norden.ST },
+      CO: { marked: "CPH", sone: "Europe/Copenhagen", kalender: norden.CO },
+      HE: { marked: "HEL", sone: "Europe/Helsinki", kalender: norden.HE }
     };
     NASDAQ_NORDEN = (marked2) => `https://api.nasdaq.com/api/nordic/screener/shares?category=MAIN_MARKET&market=${marked2}&tableonly=true`;
     NASDAQ_HISTORIKK = (symbol, fra, til) => `https://api.nasdaq.com/api/quote/${symbol}/historical?assetclass=etf&fromdate=${fra}&todate=${til}&limit=100`;
@@ -645,7 +737,7 @@ async function brukReserve(v) {
     }
   };
   const koder = Object.keys(VALUTA);
-  const [nb, euAksjer, euIndekser, usAksjer, usEtf, usListe, ...norden] = await Promise.all([
+  const [nb, euAksjer, euIndekser, usAksjer, usEtf, usListe, ...norden2] = await Promise.all([
     les("r-norgesbank", NORGES_BANK(koder), lesNorgesBank),
     les("r-euronext-aksjer", EURONEXT_AKSJER, lesEuronextAksjer),
     les("r-euronext-indekser", EURONEXT_INDEKSER, lesEuronextIndekser),
@@ -712,7 +804,7 @@ async function brukReserve(v) {
       marked2 = ending === "OL" ? "oslo" : "europa";
     } else if (NORDEN[ending]) {
       const i = Object.keys(NORDEN).indexOf(ending);
-      k2 = norden[i]?.get(ending + ":" + base.replace(/-/g, " "));
+      k2 = norden2[i]?.get(ending + ":" + base.replace(/-/g, " "));
       marked2 = "europa";
     }
     if (!k2) continue;
@@ -1506,7 +1598,7 @@ function botte(nokkel) {
   return h % BOTTER;
 }
 function flettMeldinger(gamle, nye, idag) {
-  const grense = leggTil(idag, -MELDING_DAGER);
+  const grense = leggTil2(idag, -MELDING_DAGER);
   const sett = /* @__PURE__ */ new Map();
   for (const m of [...nye, ...gamle ?? []]) {
     const id = m[3] || m[0] + m[1];
@@ -1587,7 +1679,7 @@ async function kjorVedlikehold(lager, valg = {}) {
   if (!t.fylt) {
     t.ko = Object.entries(SEC).sort((a, b) => (a[1].r ?? 1e9) - (b[1].r ?? 1e9)).map(([cik]) => Number(cik));
     t.fylt = true;
-    t.secDag = t.secDag ?? leggTil(idag, -2);
+    t.secDag = t.secDag ?? leggTil2(idag, -2);
   }
   if (tid() && t.kryptoDato !== idag && na.getTime() >= (t.kryptoVent ?? 0)) {
     const side = t.kryptoSide ?? 1;
@@ -1614,7 +1706,7 @@ async function kjorVedlikehold(lager, valg = {}) {
     steg.push("krypto");
   }
   if (tid() && na.getTime() - (t.newswebTid ?? 0) >= 30 * 6e4) {
-    const h = await hent(newswebAdresse(leggTil(idag, -1), idag), { Accept: "application/json" });
+    const h = await hent(newswebAdresse(leggTil2(idag, -1), idag), { Accept: "application/json" });
     const meldinger = lesNewsweb(somJson(h), OSLO);
     t.forsok["newsweb"] = h.feil ?? (meldinger ? "ok " + meldinger.length : "ukjent svar: " + (h.tekst ?? "").slice(0, 120));
     t.newswebTid = na.getTime();
@@ -1632,10 +1724,10 @@ async function kjorVedlikehold(lager, valg = {}) {
     steg.push("newsweb");
   }
   while (tid() && t.secDag) {
-    const neste = leggTil(t.secDag, 1);
+    const neste = leggTil2(t.secDag, 1);
     if (na.getTime() < Date.parse(neste + "T00:00:00Z") + 30 * 36e5) break;
-    const ukedag = (/* @__PURE__ */ new Date(neste + "T00:00:00Z")).getUTCDay();
-    if (ukedag === 0 || ukedag === 6) {
+    const ukedag2 = (/* @__PURE__ */ new Date(neste + "T00:00:00Z")).getUTCDay();
+    if (ukedag2 === 0 || ukedag2 === 6) {
       t.secDag = neste;
       continue;
     }
@@ -1658,11 +1750,11 @@ async function kjorVedlikehold(lager, valg = {}) {
       break;
     }
     for (const k2 of Object.keys(t.telling))
-      if (k2.startsWith("sec-indeks-") && k2.slice(11) < leggTil(idag, -10)) delete t.telling[k2];
+      if (k2.startsWith("sec-indeks-") && k2.slice(11) < leggTil2(idag, -10)) delete t.telling[k2];
     await lagre();
     steg.push("sec-indeks");
   }
-  const fra = leggTil(idag, -MELDING_DAGER);
+  const fra = leggTil2(idag, -MELDING_DAGER);
   let sperret = false;
   while (tid() && t.ko && t.ko.length && !sperret) {
     const cik = t.ko[0];
@@ -1738,7 +1830,7 @@ function flettBotter(rader) {
   }
   return ut;
 }
-var BOTTER, SEC, OSLO, MELDING_DAGER, MELDING_MAKS, leggTil, somJson;
+var BOTTER, SEC, OSLO, MELDING_DAGER, MELDING_MAKS, leggTil2, somJson;
 var init_vedlikehold = __esm({
   "src/lib/vedlikehold/index.ts"() {
     "use strict";
@@ -1754,7 +1846,7 @@ var init_vedlikehold = __esm({
     );
     MELDING_DAGER = 90;
     MELDING_MAKS = 8;
-    leggTil = (dato, dager) => new Date(Date.parse(dato + "T00:00:00Z") + dager * 864e5).toISOString().slice(0, 10);
+    leggTil2 = (dato, dager) => new Date(Date.parse(dato + "T00:00:00Z") + dager * 864e5).toISOString().slice(0, 10);
     somJson = (h) => {
       if (h.tekst == null) return null;
       try {
@@ -2347,7 +2439,7 @@ function datoerFra(idag) {
   let fre = t;
   while (new Date(fre).getUTCDay() !== 5) fre -= DAG2;
   const d = /* @__PURE__ */ new Set();
-  for (let i = 0; i < 58; i++) d.add(iso(fre - i * 7 * DAG2));
+  for (let i = 0; i < 58; i++) d.add(iso2(fre - i * 7 * DAG2));
   const y = +idag.slice(0, 4);
   d.add(`${y - 2}-12-31`);
   d.add(`${y - 1}-12-31`);
@@ -2363,7 +2455,7 @@ function lesSpark(json) {
     const f = /^GB[pX]$/.test(r?.meta?.currency || "") ? 0.01 : 1;
     const tz = r?.meta?.gmtoffset || 0;
     ut[e.symbol] = t.map(
-      (s, j) => [iso((s + tz) * 1e3), (c[j] ?? 0) > 0 ? c[j] * f : null]
+      (s, j) => [iso2((s + tz) * 1e3), (c[j] ?? 0) > 0 ? c[j] * f : null]
     ).filter((x) => x[1] != null);
   }
   return ut;
@@ -2428,7 +2520,7 @@ async function kjorBorskart(lager, valg = {}) {
   const start = Date.now();
   const na = valg.na ?? /* @__PURE__ */ new Date();
   const naMs = na.getTime();
-  const idag = iso(naMs);
+  const idag = iso2(naMs);
   const ms = valg.ms ?? 6e3;
   const t = await lager.les("privat-borskart") ?? {};
   t.vent = t.vent ?? {};
@@ -2588,7 +2680,7 @@ async function kjorBorskart(lager, valg = {}) {
   if (feil) t.forsok["lagre"] = feil;
   return { steg, ms: Date.now() - start, fase: t.fase, forsok: t.forsok };
 }
-var G2, S, STATISK, ANTALL, EUROPA_LAND, USA_UTE, OGSA_I_EUROPA, REGLER, NASDAQ_SEKTOR, EU_NOKLER, UA4, NASDAQ_HODE2, NASDAQ_LISTE2, mcapAdresse, sparkAdresse, DAG2, iso, tall4, sig, selskapsnavn, ANTALL_KILDER, KILDER;
+var G2, S, STATISK, ANTALL, EUROPA_LAND, USA_UTE, OGSA_I_EUROPA, REGLER, NASDAQ_SEKTOR, EU_NOKLER, UA4, NASDAQ_HODE2, NASDAQ_LISTE2, mcapAdresse, sparkAdresse, DAG2, iso2, tall4, sig, selskapsnavn, ANTALL_KILDER, KILDER;
 var init_borskart2 = __esm({
   "src/lib/vedlikehold/borskart.ts"() {
     "use strict";
@@ -2618,7 +2710,7 @@ var init_borskart2 = __esm({
     mcapAdresse = (sym, naa) => `https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(sym)}?type=trailingMarketCap&period1=${Math.floor(naa / 1e3) - 40 * 86400}&period2=${Math.floor(naa / 1e3) + 86400}`;
     sparkAdresse = (symboler) => "https://query2.finance.yahoo.com/v7/finance/spark?range=2y&interval=1d&symbols=" + symboler.map(encodeURIComponent).join(",");
     DAG2 = 864e5;
-    iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+    iso2 = (ms) => new Date(ms).toISOString().slice(0, 10);
     tall4 = (s) => {
       const v = parseFloat(String(s ?? "").replace(/[$,]/g, ""));
       return isFinite(v) ? v : null;
@@ -2666,7 +2758,7 @@ async function kjorUtbytte(lager, valg = {}) {
   const start = Date.now();
   const na = valg.na ?? /* @__PURE__ */ new Date();
   const naMs = na.getTime();
-  const idag = iso2(naMs);
+  const idag = iso3(naMs);
   const ms = valg.ms ?? 6e3;
   const t = await lager.les("privat-utbytte") ?? {};
   t.telling = t.telling ?? {};
@@ -2748,7 +2840,7 @@ async function kjorUtbytte(lager, valg = {}) {
   if (feil) t.forsok = feil;
   return { steg, ms: Date.now() - start, fase: t.fase, forsok: t.forsok };
 }
-var G3, STATISK_BK, STATISK2, UA5, DAG3, iso2, KILDER2, utbytteAdresse;
+var G3, STATISK_BK, STATISK2, UA5, DAG3, iso3, KILDER2, utbytteAdresse;
 var init_utbytte2 = __esm({
   "src/lib/vedlikehold/utbytte.ts"() {
     "use strict";
@@ -2761,7 +2853,7 @@ var init_utbytte2 = __esm({
     STATISK2 = utbytte_default;
     UA5 = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
     DAG3 = 864e5;
-    iso2 = (ms) => new Date(ms).toISOString().slice(0, 10);
+    iso3 = (ms) => new Date(ms).toISOString().slice(0, 10);
     KILDER2 = "Utbytte de siste 12 m\xE5nedene: Yahoo Finance, hentet av kursjobben hver uke. Direkteavkastningen er utbyttet delt p\xE5 kursen n\xE5.";
     utbytteAdresse = (sym) => `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=2y&interval=1mo&events=div`;
   }
@@ -2801,7 +2893,7 @@ function bevegelserNa(live, antall, grense = GRENSE, minVerdi = MIN_VERDI) {
     const n = antall.get(k2);
     const kr = fx[valuta];
     if (!n || !kr || n * kurs * kr < minVerdi) continue;
-    const dato = iso3(tid * 1e3);
+    const dato = iso4(tid * 1e3);
     sett.add(dato + "|" + k2);
     if (Math.abs(endring) < grense || Math.abs(endring) > MAKS_ENDRING) continue;
     nye.push([dato, k2, +endring.toFixed(4), +kurs.toPrecision(6), valuta]);
@@ -2809,7 +2901,7 @@ function bevegelserNa(live, antall, grense = GRENSE, minVerdi = MIN_VERDI) {
   return { nye, sett };
 }
 function flettBevegelser(gamle, na, idag) {
-  const grense = leggTil2(idag, -DAGER);
+  const grense = leggTil3(idag, -DAGER);
   const m = /* @__PURE__ */ new Map();
   for (const b of Array.isArray(gamle) ? gamle : []) {
     if (!Array.isArray(b) || typeof b[0] !== "string" || b[0] < grense) continue;
@@ -2844,7 +2936,7 @@ function lesKalender(json, nokler = G4) {
 function kalenderDatoer(idag, dager = 28) {
   const ut = [];
   for (let i = 0; i <= dager; i++) {
-    const d = leggTil2(idag, i);
+    const d = leggTil3(idag, i);
     const wd = (/* @__PURE__ */ new Date(d + "T12:00:00Z")).getUTCDay();
     if (wd !== 0 && wd !== 6) ut.push(d);
   }
@@ -2854,7 +2946,7 @@ async function kjorNyheter(lager, valg = {}) {
   const start = Date.now();
   const na = valg.na ?? /* @__PURE__ */ new Date();
   const naMs = na.getTime();
-  const idag = iso3(naMs);
+  const idag = iso4(naMs);
   const ms = valg.ms ?? 6e3;
   const steg = [];
   const skriv = [];
@@ -2892,7 +2984,7 @@ async function kjorNyheter(lager, valg = {}) {
       k2.hentet[dato] = idag;
       steg.push(`kalender ${dato}: ${rader.length}`);
     } else if (h.status === 403 || h.status === 429) k2.vent = naMs + 36e5;
-    const fra = leggTil2(idag, -7);
+    const fra = leggTil3(idag, -7);
     for (const d of Object.keys(k2.dager)) if (d < fra) delete k2.dager[d];
     for (const d of Object.keys(k2.hentet)) if (d < fra) delete k2.hentet[d];
     k2.sist = (/* @__PURE__ */ new Date()).toISOString();
@@ -2904,7 +2996,7 @@ async function kjorNyheter(lager, valg = {}) {
   }
   return { steg, ms: Date.now() - start, forsok: k2.forsok };
 }
-var G4, DAG4, iso3, leggTil2, GRENSE, MIN_VERDI, MAKS_ENDRING, DAGER, MAKS_ANTALL, kalenderAdresse, UA6, NASDAQ_HODE3, MND;
+var G4, DAG4, iso4, leggTil3, GRENSE, MIN_VERDI, MAKS_ENDRING, DAGER, MAKS_ANTALL, kalenderAdresse, UA6, NASDAQ_HODE3, MND;
 var init_nyheter = __esm({
   "src/lib/vedlikehold/nyheter.ts"() {
     "use strict";
@@ -2914,8 +3006,8 @@ var init_nyheter = __esm({
     init_vedlikehold();
     G4 = grunnlag_default.aksjer;
     DAG4 = 864e5;
-    iso3 = (ms) => new Date(ms).toISOString().slice(0, 10);
-    leggTil2 = (dato, dager) => iso3(Date.parse(dato + "T00:00:00Z") + dager * DAG4);
+    iso4 = (ms) => new Date(ms).toISOString().slice(0, 10);
+    leggTil3 = (dato, dager) => iso4(Date.parse(dato + "T00:00:00Z") + dager * DAG4);
     GRENSE = 0.05;
     MIN_VERDI = 2e10;
     MAKS_ENDRING = 0.6;
@@ -2991,16 +3083,16 @@ function serieEndring(serie) {
   const siste = s[s.length - 1];
   if (!siste) return { niva: null, dato: null, d1: null, u1: null, m1: null };
   let forrige = null;
-  const dagFra = leggTil3(siste[0], -5);
+  const dagFra = leggTil4(siste[0], -5);
   for (let i = s.length - 2; i >= Math.max(0, s.length - 6) && s[i][0] >= dagFra; i--)
     if (s[i][1] !== siste[1]) {
       forrige = s[i][1];
       break;
     }
   const fra = (dager) => {
-    const grense = leggTil3(siste[0], -dager);
+    const grense = leggTil4(siste[0], -dager);
     let v = null;
-    for (const x of s) if (x[0] <= grense && x[0] >= leggTil3(grense, -7)) v = x[1];
+    for (const x of s) if (x[0] <= grense && x[0] >= leggTil4(grense, -7)) v = x[1];
     return v;
   };
   const e = (f) => f ? r4(siste[1] / f - 1) : null;
@@ -3010,7 +3102,7 @@ function refPriser(dDok, kart, dato) {
   const ut = /* @__PURE__ */ new Map();
   const d = Array.isArray(kart?.datoer) ? kart.datoer : [];
   let i = -1;
-  for (let j = 0; j < d.length; j++) if (d[j] <= dato && d[j] >= leggTil3(dato, -6)) i = j;
+  for (let j = 0; j < d.length; j++) if (d[j] <= dato && d[j] >= leggTil4(dato, -6)) i = j;
   if (i >= 0) {
     for (const r of Array.isArray(kart?.aksjer) ? kart.aksjer : [])
       if (Array.isArray(r) && typeof r[0] === "string" && Array.isArray(r[3]) && r[3][i] > 0)
@@ -3031,7 +3123,7 @@ function vektet(rader) {
 function gruppeEndring(nokler, live, antall, ref, idag) {
   const fx = { NOK: 1, ...KG.priser?.fx ?? {}, ...live?.fx ?? {} };
   const d1 = [], u1 = [], m1 = [];
-  const fra = leggTil3(idag, -5);
+  const fra = leggTil4(idag, -5);
   for (const k2 of nokler) {
     const p = live?.p?.[k2];
     if (!Array.isArray(p)) continue;
@@ -3039,7 +3131,7 @@ function gruppeEndring(nokler, live, antall, ref, idag) {
     if (typeof kurs !== "number" || !(kurs > 0)) continue;
     const w = (antall.get(k2) ?? 0) * kurs * (fx[String(valuta)] ?? 0);
     if (!(w > 0)) continue;
-    if (typeof endring === "number" && Math.abs(endring) <= 0.6 && typeof tid === "number" && iso4(tid * 1e3) >= fra)
+    if (typeof endring === "number" && Math.abs(endring) <= 0.6 && typeof tid === "number" && iso5(tid * 1e3) >= fra)
       d1.push([w, endring]);
     for (const [r, ut] of [
       [ref.u1, u1],
@@ -3076,7 +3168,7 @@ function lesYahooChart(json) {
   ts.forEach((t, i) => {
     const v = c[i];
     if (typeof t === "number" && typeof v === "number" && v > 0)
-      m.set(iso4(t * 1e3), +v.toFixed(4));
+      m.set(iso5(t * 1e3), +v.toFixed(4));
   });
   return [...m].sort((a, b) => a[0] < b[0] ? -1 : 1);
 }
@@ -3135,7 +3227,7 @@ function paaDato(serie, dato) {
   let v = null;
   for (const [d, x] of serie) {
     if (d > dato) break;
-    if (d >= leggTil3(dato, -4)) v = x;
+    if (d >= leggTil4(dato, -4)) v = x;
   }
   return v;
 }
@@ -3281,12 +3373,12 @@ function omgivelsesHendelser(omg, fols, idag, bransjeAv = BRANSJE_AV) {
   return ut;
 }
 async function dagFor(lager, datoer, grense) {
-  const d = (datoer ?? []).filter((x) => x <= grense && x >= leggTil3(grense, -7)).sort().pop();
+  const d = (datoer ?? []).filter((x) => x <= grense && x >= leggTil4(grense, -7)).sort().pop();
   return d ? lager.les("d-" + d) : null;
 }
 async function kjorOmgivelser(lager, v) {
   const naMs = v.na.getTime();
-  const idag = iso4(naMs);
+  const idag = iso5(naMs);
   const o = v.t.omg ??= {};
   o.forsok = o.forsok ?? {};
   const rest = () => v.frist - Date.now();
@@ -3302,12 +3394,12 @@ async function kjorOmgivelser(lager, v) {
   const kart = nyestKart(kartDok);
   const antall = antallFra(kart, aksjeantall_default);
   const [uke, mnd2] = await Promise.all([
-    dagFor(lager, v.datoer, leggTil3(idag, -7)),
-    dagFor(lager, v.datoer, leggTil3(idag, -30))
+    dagFor(lager, v.datoer, leggTil4(idag, -7)),
+    dagFor(lager, v.datoer, leggTil4(idag, -30))
   ]);
   const ref = {
-    u1: refPriser(uke, kart, leggTil3(idag, -7)),
-    m1: refPriser(mnd2, kart, leggTil3(idag, -30))
+    u1: refPriser(uke, kart, leggTil4(idag, -7)),
+    m1: refPriser(mnd2, kart, leggTil4(idag, -30))
   };
   const ix = dag2?.ix ?? {};
   const markeder = {};
@@ -3347,7 +3439,7 @@ async function kjorOmgivelser(lager, v) {
       o.forsok["rente-" + navn] = h.feil ?? "ok " + s.length;
       const siste = s[s.length - 1];
       if (!siste) continue;
-      const for_ = paaDato(s, leggTil3(siste[0], -30));
+      const for_ = paaDato(s, leggTil4(siste[0], -30));
       ny[navn] = { dato: siste[0], verdi: siste[1], m1: for_ != null ? r2(siste[1] - for_) : null };
     }
     if (a.status === 200 || b.status === 200) o.renteDato = idag;
@@ -3359,7 +3451,7 @@ async function kjorOmgivelser(lager, v) {
     const b = await hentBrent(
       o,
       naMs,
-      leggTil3(idag, -45),
+      leggTil4(idag, -45),
       idag,
       "3mo",
       Math.min(8e3, rest() - 500)
@@ -3395,7 +3487,7 @@ async function kjorOmgivelser(lager, v) {
   const prov = o.folsKilde === kilde + ":ufullstendig" && naMs - (o.folsTid ?? 0) > 6 * 36e5;
   if (!ferdig && !o.folsKilde?.startsWith(kilde) || prov || !fols) {
     if (rest() > 2500) {
-      const fra = leggTil3(String(kart.datoer?.[0] ?? leggTil3(idag, -400)), -7);
+      const fra = leggTil4(String(kart.datoer?.[0] ?? leggTil4(idag, -400)), -7);
       const ms = Math.min(1e4, rest() - 500);
       const [b, d] = await Promise.all([
         hentBrent(o, naMs, fra, idag, "2y", ms),
@@ -3423,7 +3515,7 @@ async function kjorOmgivelser(lager, v) {
   }
   return { rader, steg, forsok: o.forsok };
 }
-var KG, BR, BRANSJE_AV, BRENT_YAHOO, BRENT_FOND, DAG5, iso4, leggTil3, r4, r2, pst, kommatall, OMGIVELSER_MS, BRANSJE_GRENSE, OLJE_GRENSE, KRONE_GRENSE, FOLGER_BRANSJE, FOLGER_OLJE, OLJE_KORR, FOLGER_KRONE, OMG_FAKTOR, OMG_MAKS, MIN_UKER, MAKS_UKE, NB, NB_STYRINGSRENTE, NB_TIAAR, nbDollar, yahooChart, UA7, HODE, NASDAQ_HODE4, MARKED_NAVN, avk, OMG_KILDE, klemt, betaTekst, nyestKart;
+var KG, BR, BRANSJE_AV, BRENT_YAHOO, BRENT_FOND, DAG5, iso5, leggTil4, r4, r2, pst, kommatall, OMGIVELSER_MS, BRANSJE_GRENSE, OLJE_GRENSE, KRONE_GRENSE, FOLGER_BRANSJE, FOLGER_OLJE, OLJE_KORR, FOLGER_KRONE, OMG_FAKTOR, OMG_MAKS, MIN_UKER, MAKS_UKE, NB, NB_STYRINGSRENTE, NB_TIAAR, nbDollar, yahooChart, UA7, HODE, NASDAQ_HODE4, MARKED_NAVN, avk, OMG_KILDE, klemt, betaTekst, nyestKart;
 var init_omgivelser = __esm({
   "src/lib/vedlikehold/omgivelser.ts"() {
     "use strict";
@@ -3440,8 +3532,8 @@ var init_omgivelser = __esm({
     for (const [kind, nokler] of Object.entries(BR.b)) for (const k2 of nokler) BRANSJE_AV.set(k2, kind);
     [BRENT_YAHOO, BRENT_FOND] = KG.ravarer?.["BRENT"] ?? ["BZ=F", "BNO"];
     DAG5 = 864e5;
-    iso4 = (ms) => new Date(ms).toISOString().slice(0, 10);
-    leggTil3 = (dato, dager) => iso4(Date.parse(dato + "T00:00:00Z") + dager * DAG5);
+    iso5 = (ms) => new Date(ms).toISOString().slice(0, 10);
+    leggTil4 = (dato, dager) => iso5(Date.parse(dato + "T00:00:00Z") + dager * DAG5);
     r4 = (x) => x == null || !Number.isFinite(x) ? null : +x.toFixed(4);
     r2 = (x) => x == null || !Number.isFinite(x) ? null : +x.toFixed(2);
     pst = (x, des = 1) => (Math.abs(x) * 100).toLocaleString("nb-NO", {
@@ -3658,7 +3750,7 @@ function markedsendring(live, antall, mkt, dato) {
     const [kurs, valuta, endring, tid] = p;
     if (typeof kurs !== "number" || typeof endring !== "number" || typeof tid !== "number")
       continue;
-    if (Math.abs(endring) > 0.6 || iso5(tid * 1e3) !== dato) continue;
+    if (Math.abs(endring) > 0.6 || iso6(tid * 1e3) !== dato) continue;
     const w = (antall.get(k2) ?? 0) * kurs * (fx[String(valuta)] ?? 0);
     if (!(w > 0)) continue;
     sum += w * endring;
@@ -3706,7 +3798,7 @@ async function kjorHendelser(lager, valg = {}) {
   const tid = () => Date.now() < frist;
   const na = valg.na ?? /* @__PURE__ */ new Date();
   const naMs = na.getTime();
-  const idag = iso5(naMs);
+  const idag = iso6(naMs);
   const fra = leggTilDager(idag, -MAKS_DAGER);
   const [tilstand, grunnlag] = await Promise.all([
     lager.les("privat-hendelser"),
@@ -3726,7 +3818,7 @@ async function kjorHendelser(lager, valg = {}) {
   let grunnlagEndret = false;
   const botter = new Botter(lager, idag);
   const steg = [];
-  const leggTil4 = async (nokkel, nye) => {
+  const leggTil5 = async (nokkel, nye) => {
     if (await botter.leggTil(nokkel, nye)) tell("selskaper");
   };
   let pos = (t.pos ?? 0) % KILDER3.length;
@@ -3740,7 +3832,7 @@ async function kjorHendelser(lager, valg = {}) {
     if (navn.startsWith("selskaper")) {
       for (const [k2, m] of Object.entries(d.m ?? {})) {
         const nokkel = kursnokkel(k2);
-        if (nokkel) await leggTil4(nokkel, fraMeldinger(m, k2, fra));
+        if (nokkel) await leggTil5(nokkel, fraMeldinger(m, k2, fra));
       }
     } else {
       for (const [nokkel, a] of Object.entries(d.p ?? {})) {
@@ -3750,7 +3842,7 @@ async function kjorHendelser(lager, valg = {}) {
         const km = kursmalHendelse(a, nokkel, g);
         if (km.endret) grunnlagEndret = true;
         if (km.h) nye.push(km.h);
-        await leggTil4(nokkel, nye);
+        await leggTil5(nokkel, nye);
       }
     }
     t.fp[navn] = fp;
@@ -3770,7 +3862,7 @@ async function kjorHendelser(lager, valg = {}) {
         if (!Array.isArray(v) || typeof v[0] !== "number") continue;
         const r = utbytteHendelse(v[0], nokkel, String(utb.laget).slice(0, 10), g);
         if (r.endret) grunnlagEndret = true;
-        if (r.h) await leggTil4(nokkel, [r.h]);
+        if (r.h) await leggTil5(nokkel, [r.h]);
       }
       t.utbytteLaget = String(utb.laget);
       steg.push("utbytte");
@@ -3783,7 +3875,7 @@ async function kjorHendelser(lager, valg = {}) {
   const markeder = /* @__PURE__ */ new Map();
   for (const [nokkel, dag2] of Object.entries(t.rd)) {
     const p = live?.p?.[nokkel];
-    const kursdag = Array.isArray(p) && typeof p[3] === "number" ? iso5(p[3] * 1e3) : null;
+    const kursdag = Array.isArray(p) && typeof p[3] === "number" ? iso6(p[3] * 1e3) : null;
     if (kursdag === dag2 && typeof p[2] === "number") {
       const mk = marked(nokkel) + "|" + dag2;
       if (!markeder.has(mk)) markeder.set(mk, markedsendring(live, antall, marked(nokkel), dag2));
@@ -3794,7 +3886,7 @@ async function kjorHendelser(lager, valg = {}) {
       const r = t.reak[nokkel];
       if (r && r[0] === dag2) {
         const h = reaksjonHendelse(nokkel, r);
-        if (h) await leggTil4(nokkel, [h]);
+        if (h) await leggTil5(nokkel, [h]);
         tell("reaksjoner");
       }
       delete t.rd[nokkel];
@@ -3814,7 +3906,7 @@ async function kjorHendelser(lager, valg = {}) {
         live,
         dag: valg.dag,
         datoer: valg.datoer,
-        leggTil: leggTil4
+        leggTil: leggTil5
       });
       omgRader.push(...r.rader);
       omgivelser = { steg: r.steg, forsok: r.forsok };
@@ -3840,7 +3932,7 @@ async function kjorHendelser(lager, valg = {}) {
     ms: Date.now() - start
   };
 }
-var VEKT, REAKSJON_PER_PP, REAKSJON_MAKS, REAKSJON_MIN, KURSMAL_GRENSE, UTBYTTE_OKT, UTBYTTE_KUTT, MELDING_VEKT, MAKS_PER_SELSKAP, MAKS_DAGER, KILDER_PER_KJORING, TIMESJOBB_MS, DAG6, iso5, leggTilDager, G5, CIK, r22, pst2, tallTekst, OMGIVELSER, hendelseId, RANG, FLERTALL_TEKST, anbKilde, marked, MARKED_NAVN2, KILDER3, Botter;
+var VEKT, REAKSJON_PER_PP, REAKSJON_MAKS, REAKSJON_MIN, KURSMAL_GRENSE, UTBYTTE_OKT, UTBYTTE_KUTT, MELDING_VEKT, MAKS_PER_SELSKAP, MAKS_DAGER, KILDER_PER_KJORING, TIMESJOBB_MS, DAG6, iso6, leggTilDager, G5, CIK, r22, pst2, tallTekst, OMGIVELSER, hendelseId, RANG, FLERTALL_TEKST, anbKilde, marked, MARKED_NAVN2, KILDER3, Botter;
 var init_hendelser = __esm({
   "src/lib/vedlikehold/hendelser.ts"() {
     "use strict";
@@ -3886,8 +3978,8 @@ var init_hendelser = __esm({
     KILDER_PER_KJORING = 4;
     TIMESJOBB_MS = 60 * 6e4;
     DAG6 = 864e5;
-    iso5 = (ms) => new Date(ms).toISOString().slice(0, 10);
-    leggTilDager = (dato, dager) => iso5(Date.parse(dato + "T00:00:00Z") + dager * DAG6);
+    iso6 = (ms) => new Date(ms).toISOString().slice(0, 10);
+    leggTilDager = (dato, dager) => iso6(Date.parse(dato + "T00:00:00Z") + dager * DAG6);
     G5 = grunnlag_default.aksjer;
     CIK = bransjer_default.cik;
     r22 = (x) => Math.round(x * 100) / 100;
